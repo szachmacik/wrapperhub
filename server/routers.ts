@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { z } from "zod";
 import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
@@ -6,7 +7,7 @@ import { publicProcedure, router } from "./_core/trpc";
 import { wrapperRouter } from "./wrapperRouter";
 import { plansRouter } from "./plansRouter";
 import { stripeRouter } from "./stripeRouter";
-import { seedDefaultData } from "./db";
+import { seedDefaultData, upsertUser } from "./db";
 import {
   rateLimitRouter,
   ratingsRouter,
@@ -26,7 +27,9 @@ export const appRouter = router({
     me: publicProcedure.query(opts => opts.ctx.user),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
-      ctx.res.clearCookie(COOKIE_NAME,
+      ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
+      return { success: true } as const;
+    }),
     exchangeSupabaseToken: publicProcedure
       .input(z.object({ accessToken: z.string(), refreshToken: z.string().optional() }))
       .mutation(async ({ input, ctx }) => {
@@ -38,8 +41,7 @@ export const appRouter = router({
         if (!isEmailAllowed(email)) throw new TRPCError({ code: "FORBIDDEN", message: "Brak dostępu — email nie jest na liście dozwolonych" });
         const isAdmin = isEmailAdmin(email);
         const openId = `supabase:${payload.sub}`;
-        const db = getDb();
-        await db.upsertUser({
+        await upsertUser({
           openId,
           name: payload.user_metadata?.full_name ?? payload.user_metadata?.name ?? email.split("@")[0] ?? null,
           email,
@@ -55,9 +57,7 @@ export const appRouter = router({
           .sign(secret);
         ctx.res.cookie(COOKIE_NAME, sessionToken, getSessionCookieOptions(ctx.req));
         return { success: true, role: isAdmin ? "admin" : "user" };
-      }), { ...cookieOptions, maxAge: -1 });
-      return { success: true } as const;
-    }),
+      }),
   }),
   wrappers: wrapperRouter,
   plans: plansRouter,
